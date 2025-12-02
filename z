@@ -1,174 +1,130 @@
 #!/bin/sh
 
-# Z Code Executor v2.0
+# Z Code Executor
 
 VERBOSE=0
 FAILSAFE=0
 COMPILE_ONLY=0
 DRYRUN=0
-FORCE=0
-SUDO_SIM=0
+SIM_SUDO=0
 SANDBOX=0
-TRACE=0
-TIME_EXEC=0
-NOLOG=0
-SAFE_EXEC=0
-ECHO_CMD=0
-MEMLIMIT=0
-
-print_usage() {
-    echo "Usage:"
-    echo "  z [options] <mode> <file>"
-    echo "  z -c <mode> <file>"
-    echo ""
-    echo "Options:"
-    echo "  -c, --compile        Compile only"
-    echo "  -v, --verbose        Verbose output"
-    echo "  -fs, --fail-safe     Prevent dangerous paths"
-    echo "  -s, --sudo           Simulate sudo"
-    echo "  -sa, --sandbox       Simulate isolated environment"
-    echo "  -n, --dry-run        Print commands without executing"
-    echo "  -F, --force          Ignore warnings"
-    echo "      --trace          Show each internal step"
-    echo "      --time           Measure execution time"
-    echo "      --memlimit       Enable fake memory limiter"
-    echo "      --nolog          Disable all logging"
-    echo "      --safe-exec      Block untrusted binaries"
-    echo "      --echo-cmd       Print the exact command then exit"
-    echo "  -h, --help           Show help"
-    echo ""
-    echo "Modes:"
-    echo "  sh, bash, py, cpp, txt"
-}
 
 log() {
-    [ "$NOLOG" -eq 1 ] && return
     [ "$VERBOSE" -eq 1 ] && echo "[Z] $*"
 }
 
-trace() {
-    [ "$TRACE" -eq 1 ] && echo "[TRACE] $*"
+usage() {
+    echo "Usage:"
+    echo "  z [options] <mode> <file>"
+    echo ""
+    echo "Options:"
+    echo "  -c, --compile       Compile only"
+    echo "  -v, --verbose       Verbose output"
+    echo "  -fs, --fail-safe    Block dangerous paths"
+    echo "  -n, --dry-run       Print actions, do not execute"
+    echo "  -s, --sudo          Simulated sudo on execution"
+    echo "  -sa, --sandbox      Simulate execution without touching filesystem"
+    echo "  -h, --help          Show help"
+    echo ""
+    echo "Modes:"
+    echo "  py     Run Python"
+    echo "  sh     Run POSIX shell"
+    echo "  ruby   Run Ruby"
+    echo "  cpp    Compile and run C++"
+    echo "  c      Compile and run C"
+    echo "  cs     Compile and run C#"
 }
 
 fail_safe_check() {
-    path="$1"
-    case "$path" in
+    case "$1" in
         *"/etc"*|*"/bin"*|*"/sbin"*|*"/usr"*|"/")
-            echo "FAIL-SAFE: Blocked dangerous path."
+            echo "FAIL-SAFE: blocked dangerous path."
             exit 1
             ;;
     esac
 }
 
-safe_exec_block() {
-    cmd="$1"
-    case "$cmd" in
-        /*) 
-            case "$cmd" in
-                /bin/*|/usr/bin/*|/usr/local/bin/*)
-                    ;;
-                *)
-                    echo "SAFE-EXEC: Execution outside trusted path blocked."
-                    exit 1
-                    ;;
-            esac
-        ;;
-    esac
-}
-
 simulate_sudo() {
-    [ "$SUDO_SIM" -eq 1 ] && log "Simulating sudo (no real elevation)"
-}
-
-sandbox_wrap() {
-    if [ "$SANDBOX" -eq 1 ]; then
-        log "Sandbox mode enabled"
-        echo "Sandbox: writes blocked, filesystem isolated"
+    if [ "$SIM_SUDO" -eq 1 ]; then
+        log "Simulated sudo active"
     fi
 }
 
-memory_limit_check() {
-    if [ "$MEMLIMIT" -eq 1 ]; then
-        log "Memory limiter active (simulated)"
+sandbox_no_fs() {
+    if [ "$SANDBOX" -eq 1 ]; then
+        echo "[SANDBOX] Filesystem writes blocked."
+        DRYRUN=1
     fi
 }
 
 run_cmd() {
-    [ "$ECHO_CMD" -eq 1 ] && { echo "$*"; exit 0; }
-    [ "$DRYRUN" -eq 1 ] && { echo "[DRY-RUN] $*"; return; }
-    [ "$SAFE_EXEC" -eq 1 ] && safe_exec_block "$*"
-    simulate_sudo
-    sandbox_wrap
-    memory_limit_check
-
-    if [ "$TIME_EXEC" -eq 1 ]; then
-        START=$(date +%s)
-        eval "$@"
-        END=$(date +%s)
-        echo "Execution time: $(( END - START )) sec"
+    if [ "$DRYRUN" -eq 1 ]; then
+        echo "[DRY-RUN] $*"
     else
-        eval "$@"
+        eval "$*"
     fi
 }
 
-# Parse args
 MODE=""
 FILE=""
 
+# Parse options
 while [ $# -gt 0 ]; do
     case "$1" in
         -c|--compile) COMPILE_ONLY=1 ;;
         -v|--verbose) VERBOSE=1 ;;
         -fs|--fail-safe) FAILSAFE=1 ;;
-        -s|--sudo) SUDO_SIM=1 ;;
-        -sa|--sandbox) SANDBOX=1 ;;
         -n|--dry-run) DRYRUN=1 ;;
-        -F|--force) FORCE=1 ;;
-        --trace) TRACE=1 ;;
-        --time) TIME_EXEC=1 ;;
-        --memlimit) MEMLIMIT=1 ;;
-        --nolog) NOLOG=1 ;;
-        --safe-exec) SAFE_EXEC=1 ;;
-        --echo-cmd) ECHO_CMD=1 ;;
-        -h|--help) print_usage; exit 0 ;;
+        -s|--sudo) SIM_SUDO=1 ;;
+        -sa|--sandbox) SANDBOX=1 ;;
+        -h|--help) usage; exit 0 ;;
         -*)
             echo "Unknown option: $1"
             exit 1
-        ;;
+            ;;
         *)
-            [ -z "$MODE" ] && MODE="$1" && shift && continue
-            [ -z "$FILE" ] && FILE="$1" && shift && continue
-        ;;
+            if [ -z "$MODE" ]; then
+                MODE="$1"
+            elif [ -z "$FILE" ]; then
+                FILE="$1"
+            fi
+            ;;
     esac
     shift
 done
 
 if [ -z "$MODE" ] || [ -z "$FILE" ]; then
-    echo "Missing mode or file"
-    print_usage
+    echo "Error: missing mode or file."
+    usage
     exit 1
 fi
 
-[ ! -f "$FILE" ] && { echo "File not found"; exit 1; }
+if [ ! -f "$FILE" ]; then
+    echo "Error: file not found."
+    exit 1
+fi
+
+simulate_sudo
+sandbox_no_fs
 [ "$FAILSAFE" -eq 1 ] && fail_safe_check "$FILE"
 
 log "Mode: $MODE"
 log "File: $FILE"
 
-# Modes
+# Main mode execution
 case "$MODE" in
-    sh)
-        run_cmd "sh \"$FILE\""
-        ;;
-    bash)
-        run_cmd "bash \"$FILE\""
-        ;;
     py)
         run_cmd "python3 \"$FILE\""
         ;;
-    txt)
-        run_cmd "cat \"$FILE\""
+
+    sh)
+        run_cmd "sh \"$FILE\""
         ;;
+
+    ruby)
+        run_cmd "ruby \"$FILE\""
+        ;;
+
     cpp)
         OUT="a.out"
         log "Compiling C++..."
@@ -176,6 +132,23 @@ case "$MODE" in
         [ "$COMPILE_ONLY" -eq 1 ] && exit 0
         run_cmd "./$OUT"
         ;;
+
+    c)
+        OUT="a.out"
+        log "Compiling C..."
+        run_cmd "gcc \"$FILE\" -o \"$OUT\""
+        [ "$COMPILE_ONLY" -eq 1 ] && exit 0
+        run_cmd "./$OUT"
+        ;;
+
+    cs)
+        OUT="program.exe"
+        log "Compiling C#..."
+        run_cmd "mcs \"$FILE\" -out:\"$OUT\""
+        [ "$COMPILE_ONLY" -eq 1 ] && exit 0
+        run_cmd "mono \"$OUT\""
+        ;;
+
     *)
         echo "Unknown mode: $MODE"
         exit 1
